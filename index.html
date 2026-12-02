@@ -1,0 +1,1847 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="description" content="附近停車即時導航 — 一鍵直接導航到最近路邊停車位或停車場，整合 TDX 即時空位、OSM 路邊車格、OSRM 真實行車路線與費率篩選。" />
+  <link rel="manifest" href="manifest.json" />
+  <title>附近停車即時導航 Pro — 路邊停車位 &amp; 停車場</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet Interactive Street Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-2: #1b2742;
+      --border: #263556;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --street: #06b6d4;
+      --lot: #8b5cf6;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --full: #ef4444;
+    }
+    html.light {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --border: #cbd5e1;
+      --fg: #0f172a;
+      --muted: #475569;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif;
+      margin: 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .subcard {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+    .muted { color: var(--muted); }
+    .chip-active {
+      background: var(--primary) !important;
+      color: #fff !important;
+      border-color: var(--primary) !important;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
+    /* Leaflet marker custom badges */
+    .park-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 11px;
+      color: #fff;
+      border-radius: 999px;
+      border: 2px solid #fff;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+      white-space: nowrap;
+      padding: 0 6px;
+      min-width: 28px;
+      height: 28px;
+      transition: transform 0.15s ease;
+    }
+    .park-pin.selected {
+      transform: scale(1.22);
+      border-color: #fde047;
+      box-shadow: 0 0 0 4px rgba(59,130,246,0.45), 0 4px 12px rgba(0,0,0,0.55);
+      z-index: 999 !important;
+    }
+    .user-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      background: #3b82f6;
+      border: 3px solid #fff;
+      box-shadow: 0 0 0 6px rgba(59,130,246,0.35);
+    }
+    .leaflet-popup-content-wrapper {
+      background: var(--surface) !important;
+      color: var(--fg) !important;
+      border: 1px solid var(--border);
+      border-radius: 12px !important;
+    }
+    .leaflet-popup-tip { background: var(--surface) !important; }
+    .pulse-live {
+      animation: livePulse 2s infinite;
+    }
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <div class="max-w-7xl mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3">
+
+    <!-- Top Header Bar -->
+    <header class="card rounded-2xl p-3 sm:p-4 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 text-white flex items-center justify-center font-black text-xl shadow shrink-0">
+            P
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h1 class="text-base sm:text-lg font-extrabold tracking-tight">附近停車即時導航 Pro</h1>
+              <span id="liveBadge" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-live"></span>
+                <span id="liveBadgeText">待命</span>
+              </span>
+            </div>
+            <p id="locationStatus" class="text-xs muted truncate mt-0.5">
+              正在初始化定位與即時停車資料...
+            </p>
+          </div>
+        </div>
+
+        <!-- Primary Controls -->
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button id="gpsOnceBtn"
+            class="text-xs px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold transition active:scale-95 cursor-pointer flex items-center gap-1.5">
+            <span>📍</span><span>GPS 定位</span>
+          </button>
+
+          <button id="watchGpsBtn"
+            class="text-xs px-3 py-2 rounded-xl subcard hover:opacity-90 font-semibold transition active:scale-95 cursor-pointer flex items-center gap-1.5">
+            <span>🛰️</span><span id="watchGpsLabel">即時追蹤：關</span>
+          </button>
+
+          <button id="refreshBtn"
+            class="text-xs px-3 py-2 rounded-xl subcard hover:opacity-90 font-semibold transition active:scale-95 cursor-pointer flex items-center gap-1.5">
+            <span>🔄</span><span id="refreshCountdown">刷新</span>
+          </button>
+
+          <button id="settingsBtn"
+            class="text-xs px-3 py-2 rounded-xl subcard hover:opacity-90 font-semibold transition cursor-pointer flex items-center gap-1.5"
+            title="設定 TDX API 金鑰、導航軟體與自動刷新">
+            <span>⚙️</span><span>即時資料源</span>
+          </button>
+
+          <button id="themeBtn"
+            class="text-xs px-2.5 py-2 rounded-xl subcard hover:opacity-90 transition cursor-pointer"
+            title="切換深色／淺色主題">
+            🌗
+          </button>
+        </div>
+      </div>
+
+      <!-- Search Destination + Quick City Presets + Radius + Nav App -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-2 pt-2 border-t border-[var(--border)]">
+        <form id="searchForm" class="md:col-span-5 flex gap-1.5">
+          <input id="searchInput" type="text" placeholder="搜尋目的地或路段（例：台北101、板橋車站、逢甲夜市）..."
+            class="flex-1 min-w-0 text-xs px-3 py-2 rounded-xl subcard focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <button type="submit"
+            class="text-xs px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shrink-0 cursor-pointer">
+            搜尋
+          </button>
+        </form>
+
+        <div class="md:col-span-7 flex flex-wrap items-center gap-1.5 justify-start md:justify-end">
+          <select id="presetSelect" aria-label="快速跳轉商圈"
+            class="text-xs px-2.5 py-2 rounded-xl subcard focus:outline-none">
+            <option value="">🏙️ 快速跳轉商圈...</option>
+            <option value="taipei_station">台北車站</option>
+            <option value="xinyi">台北信義商圈 (101)</option>
+            <option value="banqiao">新北板橋車站</option>
+            <option value="zhongli">桃園中壢商圈</option>
+            <option value="taichung">台中逢甲商圈</option>
+            <option value="tainan">台南中西區 (國華街)</option>
+            <option value="kaohsiung">高雄漢神巨蛋</option>
+          </select>
+
+          <select id="radiusSelect" aria-label="搜尋半徑"
+            class="text-xs px-2.5 py-2 rounded-xl subcard focus:outline-none">
+            <option value="400">半徑 400m</option>
+            <option value="800" selected>半徑 800m</option>
+            <option value="1500">半徑 1.5km</option>
+            <option value="2500">半徑 2.5km</option>
+          </select>
+
+          <select id="navAppSelect" aria-label="預設導航軟體"
+            class="text-xs px-2.5 py-2 rounded-xl subcard focus:outline-none">
+            <option value="google">🗺️ Google Maps</option>
+            <option value="apple">🧭 Apple Maps</option>
+            <option value="waze">🚘 Waze 導航</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary One-Tap Direct Navigation Hero Cards -->
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <!-- Nearest Street Parking -->
+      <div class="card rounded-2xl p-4 flex flex-col justify-between gap-3 relative overflow-hidden">
+        <div class="absolute top-0 left-0 w-1.5 h-full bg-cyan-500"></div>
+        <div class="pl-2 flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+                最近路邊停車位
+              </span>
+              <span id="nearestStreetAvailBadge" class="text-xs font-semibold px-2 py-0.5 rounded-md subcard">—</span>
+            </div>
+            <h2 id="nearestStreetName" class="text-base sm:text-lg font-extrabold truncate mt-1.5">搜尋中...</h2>
+            <p id="nearestStreetMeta" class="text-xs muted mt-0.5">—</p>
+            <div id="nearestStreetTags" class="flex flex-wrap gap-1 mt-2"></div>
+          </div>
+          <div class="text-right shrink-0">
+            <div id="nearestStreetDist" class="text-base font-mono font-extrabold text-cyan-400">—</div>
+            <div id="nearestStreetEta" class="text-[11px] muted font-mono">—</div>
+          </div>
+        </div>
+        <div class="pl-2 flex gap-2">
+          <button id="navStreetBtn"
+            class="flex-1 py-2.5 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-sm transition active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer shadow">
+            <span>🚗</span>
+            <span>直接導航到最近路邊停車位</span>
+          </button>
+          <button id="focusStreetBtn"
+            class="px-3 py-2.5 rounded-xl subcard hover:opacity-90 text-xs font-semibold shrink-0 cursor-pointer"
+            title="在地圖檢視路線與詳情">
+            路線
+          </button>
+        </div>
+      </div>
+
+      <!-- Nearest Parking Lot -->
+      <div class="card rounded-2xl p-4 flex flex-col justify-between gap-3 relative overflow-hidden">
+        <div class="absolute top-0 left-0 w-1.5 h-full bg-violet-500"></div>
+        <div class="pl-2 flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-bold px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-400 border border-violet-500/30">
+                最近停車場
+              </span>
+              <span id="nearestLotAvailBadge" class="text-xs font-semibold px-2 py-0.5 rounded-md subcard">—</span>
+            </div>
+            <h2 id="nearestLotName" class="text-base sm:text-lg font-extrabold truncate mt-1.5">搜尋中...</h2>
+            <p id="nearestLotMeta" class="text-xs muted mt-0.5">—</p>
+            <div id="nearestLotTags" class="flex flex-wrap gap-1 mt-2"></div>
+          </div>
+          <div class="text-right shrink-0">
+            <div id="nearestLotDist" class="text-base font-mono font-extrabold text-violet-400">—</div>
+            <div id="nearestLotEta" class="text-[11px] muted font-mono">—</div>
+          </div>
+        </div>
+        <div class="pl-2 flex gap-2">
+          <button id="navLotBtn"
+            class="flex-1 py-2.5 px-4 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-sm transition active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer shadow">
+            <span>🅿️</span>
+            <span>直接導航到最近停車場</span>
+          </button>
+          <button id="focusLotBtn"
+            class="px-3 py-2.5 rounded-xl subcard hover:opacity-90 text-xs font-semibold shrink-0 cursor-pointer"
+            title="在地圖檢視路線與詳情">
+            路線
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Smart Filter & Data Source Status Strip -->
+    <section class="card rounded-2xl p-3 flex flex-col gap-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <!-- Type Tabs -->
+        <div class="flex items-center gap-1.5 overflow-x-auto">
+          <button data-type="all" class="type-btn chip-active text-xs px-3 py-1.5 rounded-lg subcard font-semibold cursor-pointer whitespace-nowrap">
+            全部 (<span id="cntAll">0</span>)
+          </button>
+          <button data-type="street" class="type-btn text-xs px-3 py-1.5 rounded-lg subcard font-semibold cursor-pointer whitespace-nowrap">
+            🚗 路邊停車位 (<span id="cntStreet">0</span>)
+          </button>
+          <button data-type="lot" class="type-btn text-xs px-3 py-1.5 rounded-lg subcard font-semibold cursor-pointer whitespace-nowrap">
+            🅿️ 停車場 (<span id="cntLot">0</span>)
+          </button>
+        </div>
+
+        <!-- Sort + Live Source Indicators -->
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="sortSelect" aria-label="排序方式"
+            class="text-xs px-2.5 py-1.5 rounded-lg subcard focus:outline-none">
+            <option value="smart">✨ 綜合推薦（距離+空位）</option>
+            <option value="distance">📏 距離最近</option>
+            <option value="available">🟢 空位最多</option>
+            <option value="price">💰 費率最低</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Quick Attribute Filter Pills -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button data-attr="availableOnly" class="attr-btn text-xs px-2.5 py-1 rounded-full subcard cursor-pointer">✅ 僅顯示有空位</button>
+          <button data-attr="ev" class="attr-btn text-xs px-2.5 py-1 rounded-full subcard cursor-pointer">⚡ 電動車充電</button>
+          <button data-attr="disabled" class="attr-btn text-xs px-2.5 py-1 rounded-full subcard cursor-pointer">♿ 身障車位</button>
+          <button data-attr="indoor" class="attr-btn text-xs px-2.5 py-1 rounded-full subcard cursor-pointer">🏢 室內/避雨</button>
+          <button data-attr="cheap" class="attr-btn text-xs px-2.5 py-1 rounded-full subcard cursor-pointer">💰 ≤40元/時或免費</button>
+          <button data-attr="tall" class="attr-btn text-xs px-2.5 py-1 rounded-full subcard cursor-pointer">📏 限高≥2m或無限制</button>
+        </div>
+        <div id="sourcePills" class="flex flex-wrap items-center gap-1.5 text-[11px] muted"></div>
+      </div>
+    </section>
+
+    <!-- Main Workspace: Map + Detailed Inspector & Parking List -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+      <!-- Left: Interactive Map + Selected Spot Full Spec Sheet -->
+      <div class="lg:col-span-7 flex flex-col gap-3">
+        <div class="card rounded-2xl p-3 flex flex-col gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-3 muted">
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>充裕(&gt;5)</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>緊張(1-5)</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span>已滿</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-cyan-500 inline-block"></span>路邊(無即時)</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-violet-500 inline-block"></span>場站(無即時)</span>
+            </div>
+            <span id="mapHint" class="text-[11px] muted">點擊地圖任意位置可重新搜尋該點周邊</span>
+          </div>
+
+          <div class="relative w-full h-[340px] sm:h-[420px] rounded-xl overflow-hidden border border-[var(--border)] bg-slate-900">
+            <div id="leafletMap" class="w-full h-full z-10"></div>
+            <canvas id="fallbackCanvas" class="w-full h-full hidden cursor-pointer"></canvas>
+
+            <!-- Map Floating Overlay: Recenter & Driving Route Pill -->
+            <div id="routeOverlay" class="hidden absolute top-3 left-3 z-[400] px-3 py-1.5 rounded-xl bg-slate-900/90 text-white text-xs border border-slate-700 shadow-lg backdrop-blur">
+              <span id="routeOverlayText">計算真實行車路線中...</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Selected Parking Spot Full Information Card -->
+        <div id="detailCard" class="card rounded-2xl p-4 space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span id="detTypeBadge" class="text-xs font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-400">路邊停車位</span>
+                <span id="detFreshness" class="text-[11px] px-2 py-0.5 rounded-md subcard muted">—</span>
+                <span id="detSource" class="text-[11px] px-2 py-0.5 rounded-md subcard muted">—</span>
+              </div>
+              <h3 id="detName" class="text-base sm:text-lg font-extrabold mt-1">請選擇地圖或清單中的停車位</h3>
+              <p id="detAddress" class="text-xs muted mt-0.5">—</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="detCopyBtn"
+                class="px-3 py-2 rounded-xl subcard hover:opacity-90 text-xs font-semibold cursor-pointer">
+                📋 複製座標
+              </button>
+              <button id="detNavBtn"
+                class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow">
+                開始導航 ↗
+              </button>
+            </div>
+          </div>
+
+          <!-- Availability Progress Bar -->
+          <div id="detAvailBox" class="subcard rounded-xl p-3 space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold">即時剩餘車位狀態</span>
+              <span id="detAvailText" class="font-mono font-bold">—</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-700/40 overflow-hidden">
+              <div id="detAvailBar" class="h-full rounded-full bg-emerald-500 transition-all" style="width: 0%"></div>
+            </div>
+            <div id="detSubSpaces" class="flex flex-wrap gap-3 text-[11px] muted pt-1"></div>
+          </div>
+
+          <!-- Complete Spec Grid -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div class="subcard rounded-xl p-2.5">
+              <div class="muted text-[11px]">實際行車 / 直線</div>
+              <div id="detDist" class="font-bold font-mono mt-0.5">—</div>
+            </div>
+            <div class="subcard rounded-xl p-2.5">
+              <div class="muted text-[11px]">預估車程</div>
+              <div id="detEta" class="font-bold font-mono mt-0.5">—</div>
+            </div>
+            <div class="subcard rounded-xl p-2.5">
+              <div class="muted text-[11px]">收費標準</div>
+              <div id="detFee" class="font-bold mt-0.5 break-words">—</div>
+            </div>
+            <div class="subcard rounded-xl p-2.5">
+              <div class="muted text-[11px]">型態 / 限高</div>
+              <div id="detStructure" class="font-bold mt-0.5">—</div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <div class="subcard rounded-xl p-2.5">
+              <div class="muted text-[11px]">營業與收費時段 / 付款方式</div>
+              <div id="detHoursPay" class="mt-0.5">—</div>
+            </div>
+            <div class="subcard rounded-xl p-2.5">
+              <div class="muted text-[11px]">備註與業者資訊</div>
+              <div id="detNote" class="mt-0.5">—</div>
+            </div>
+          </div>
+
+          <!-- Turn-by-turn preview -->
+          <div id="detStepsBox" class="hidden subcard rounded-xl p-2.5 text-xs">
+            <div class="muted text-[11px] mb-1">🛣️ OSRM 即時行車路線摘要</div>
+            <div id="detSteps" class="space-y-1 max-h-24 overflow-y-auto text-[11px]"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Ranked Parking Spots List -->
+      <div class="lg:col-span-5 card rounded-2xl p-3 flex flex-col gap-2.5">
+        <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+          <div>
+            <h3 class="text-sm font-bold">附近車位清單</h3>
+            <p id="listSubtitle" class="text-[11px] muted">依綜合推薦排序</p>
+          </div>
+          <span id="lastUpdatedText" class="text-[11px] font-mono muted">尚未更新</span>
+        </div>
+
+        <div id="spotList" class="space-y-2 max-h-[680px] overflow-y-auto pr-1"></div>
+      </div>
+    </section>
+
+    <!-- Footer Data Attribution -->
+    <footer class="text-center text-[11px] muted py-2">
+      資料整合：交通部 TDX 運輸資料流通服務平台 · 縣市開放資料（新北/台北）· OpenStreetMap Overpass API · OSRM 路線引擎 · Nominatim 地理編碼
+    </footer>
+  </div>
+
+  <!-- Settings Modal (TDX Real-Time API + Auto Refresh) -->
+  <div id="settingsModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden items-center justify-center p-4 z-[1000]">
+    <div class="card rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-[var(--border)] pb-3">
+        <div>
+          <h3 class="text-base font-extrabold">⚙️ 即時資料源與系統設定</h3>
+          <p class="text-xs muted mt-0.5">輸入免費 TDX 金鑰即可解鎖全台 22 縣市官方即時剩餘車位與路邊地磁感應</p>
+        </div>
+        <button id="closeSettingsBtn" class="text-lg px-2 py-1 rounded-lg subcard cursor-pointer">✕</button>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div class="subcard rounded-xl p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold">🇹🇼 交通部 TDX 停車即時 API（強烈推薦）</span>
+            <a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener noreferrer"
+              class="text-blue-400 underline">免費申請金鑰 ↗</a>
+          </div>
+          <p class="muted leading-relaxed">
+            註冊 TDX 免費會員後於會員中心取得 <code>Client ID</code> 與 <code>Client Secret</code>，填入後僅保存在您本機瀏覽器 <code>localStorage</code>，直接向 TDX 官方主機查詢全台路外停車場即時空位與路邊地磁感應車格。
+          </p>
+          <div class="space-y-2 pt-1">
+            <div>
+              <label class="block muted mb-1">TDX Client ID</label>
+              <input id="tdxClientId" type="text" placeholder="例：yourname-xxxxxxxx-xxxx-xxxx"
+                class="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label class="block muted mb-1">TDX Client Secret</label>
+              <input id="tdxClientSecret" type="password" placeholder="貼上 Client Secret"
+                class="w-full px-3 py-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+          <div id="tdxTestStatus" class="text-[11px] muted"></div>
+        </div>
+
+        <div class="subcard rounded-xl p-3 space-y-2">
+          <div class="font-bold">⏱️ 即時更新與行為設定</div>
+          <div class="flex items-center justify-between gap-2">
+            <label for="autoRefreshSelect">自動刷新即時車位頻率</label>
+            <select id="autoRefreshSelect" class="px-2.5 py-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)]">
+              <option value="0">關閉</option>
+              <option value="30">每 30 秒</option>
+              <option value="60" selected>每 60 秒</option>
+              <option value="120">每 2 分鐘</option>
+            </select>
+          </div>
+          <label class="flex items-center gap-2 cursor-pointer pt-1">
+            <input id="preferAvailableNav" type="checkbox" checked class="accent-blue-500" />
+            <span>一鍵「直接導航」時優先避開已知「滿位 (0格)」的車位</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border)]">
+        <button id="clearTdxBtn" class="px-3 py-2 rounded-xl subcard text-xs font-semibold cursor-pointer">清除金鑰</button>
+        <button id="saveSettingsBtn" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">
+          儲存並立即重新查詢
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"
+    class="fixed bottom-4 right-4 max-w-sm px-4 py-2.5 rounded-xl bg-slate-900 text-white border border-slate-700 shadow-2xl text-xs hidden z-[1200]">
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. PRESETS & RICH TAIWAN FALLBACK DATASET
+    // =========================================================================
+    const PRESETS = {
+      taipei_station: {
+        label: '台北車站周邊', city: 'Taipei', lat: 25.0478, lng: 121.5170,
+        spots: [
+          { id: 'fb-ts-s1', type: 'street', name: '忠孝西路一段路邊停車格 (北側)', address: '台北市中正區忠孝西路一段', lat: 25.0468, lng: 121.5162, feeText: '40元/小時', hourlyRate: 40, available: 3, total: 14, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '平日 09:00-20:00 收費（其餘免費）', payment: '行動支付 / 超商代收 / 悠遊付', operator: '臺北市停管處', note: '地磁感應車格，尖峰時段流動快', source: '內建精選', isRealtime: true },
+          { id: 'fb-ts-s2', type: 'street', name: '市民大道一段路邊停車格 (南側)', address: '台北市大同區市民大道一段', lat: 25.0493, lng: 121.5186, feeText: '40元/小時', hourlyRate: 40, available: 6, total: 18, evSpaces: 1, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '09:00-20:00 收費', payment: '行動支付 / 悠遊付', operator: '臺北市停管處', note: '車道寬敞，空位率較高', source: '內建精選', isRealtime: true },
+          { id: 'fb-ts-s3', type: 'street', name: '館前路路邊停車格', address: '台北市中正區館前路', lat: 25.0454, lng: 121.5146, feeText: '50元/小時', hourlyRate: 50, available: 1, total: 8, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '09:00-21:00 收費', payment: '行動支付 / 超商代收', operator: '臺北市停管處', note: '近新光三越，車位搶手', source: '內建精選', isRealtime: true },
+          { id: 'fb-ts-l1', type: 'lot', name: '台北車站東區地下停車場', address: '台北市中正區北平西路3號B1', lat: 25.0476, lng: 121.5191, feeText: '60元/小時（當日上限300元）', hourlyRate: 60, available: 48, total: 320, evSpaces: 8, disabledSpaces: 8, womenSpaces: 6, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / 信用卡 / LINE Pay', operator: '臺鐵/委外營運', note: '室內平面，直通台北車站大廳', source: '內建精選', isRealtime: true },
+          { id: 'fb-ts-l2', type: 'lot', name: '市民大道公中段地下停車場', address: '台北市中正區市民大道一段(中山北路-林森北路)', lat: 25.0486, lng: 121.5210, feeText: '40元/小時（夜間10元/時）', hourlyRate: 40, available: 82, total: 416, evSpaces: 12, disabledSpaces: 10, womenSpaces: 8, indoor: true, maxHeight: 2.0, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / 行動支付', operator: '臺北市停管處', note: '公有費率實惠，充電格充足', source: '內建精選', isRealtime: true },
+          { id: 'fb-ts-l3', type: 'lot', name: '京站時尚廣場地下停車場', address: '台北市大同區承德路一段1號', lat: 25.0491, lng: 121.5172, feeText: '80元/小時（消費可折抵）', hourlyRate: 80, available: 24, total: 260, evSpaces: 6, disabledSpaces: 6, womenSpaces: 6, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 信用卡 / 行動支付', operator: '京站實業', note: '購物用餐折抵優惠多', source: '內建精選', isRealtime: true }
+        ]
+      },
+      xinyi: {
+        label: '台北信義商圈 (101)', city: 'Taipei', lat: 25.0339, lng: 121.5645,
+        spots: [
+          { id: 'fb-xy-s1', type: 'street', name: '松智路路邊停車格', address: '台北市信義區松智路', lat: 25.0346, lng: 121.5659, feeText: '60元/小時', hourlyRate: 60, available: 2, total: 10, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '09:00-21:00 收費', payment: '行動支付 / 悠遊付', operator: '臺北市停管處', note: '近微風南山與台北101', source: '內建精選', isRealtime: true },
+          { id: 'fb-xy-s2', type: 'street', name: '莊敬路路邊停車格', address: '台北市信義區莊敬路', lat: 25.0312, lng: 121.5628, feeText: '40元/小時', hourlyRate: 40, available: 5, total: 16, evSpaces: 1, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '09:00-20:00 收費', payment: '行動支付 / 悠遊付', operator: '臺北市停管處', note: '費率較低，步行 4 分鐘到 101', source: '內建精選', isRealtime: true },
+          { id: 'fb-xy-l1', type: 'lot', name: '台北 101 地下停車場', address: '台北市信義區市府路45號', lat: 25.0337, lng: 121.5648, feeText: '100元/小時', hourlyRate: 100, available: 96, total: 620, evSpaces: 20, disabledSpaces: 14, womenSpaces: 12, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 信用卡 / 悠遊卡 / Apple Pay', operator: '台北金融大樓', note: '松智路與市府路皆有入口，配備快充', source: '內建精選', isRealtime: true },
+          { id: 'fb-xy-l2', type: 'lot', name: '府前廣場地下停車場', address: '台北市信義區松壽路1號', lat: 25.0375, lng: 121.5642, feeText: '30元/小時（假日40元）', hourlyRate: 30, available: 145, total: 1998, evSpaces: 32, disabledSpaces: 40, womenSpaces: 40, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / 行動支付', operator: '臺北市停管處', note: '信義區CP值最高公有超大停車場', source: '內建精選', isRealtime: true },
+          { id: 'fb-xy-l3', type: 'lot', name: '信義廣場地下停車場', address: '台北市信義區信義路五段11號', lat: 25.0329, lng: 121.5678, feeText: '40元/小時', hourlyRate: 40, available: 37, total: 368, evSpaces: 10, disabledSpaces: 8, womenSpaces: 8, indoor: true, maxHeight: 2.0, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡', operator: '臺北市停管處', note: '近世貿與101', source: '內建精選', isRealtime: true }
+        ]
+      },
+      banqiao: {
+        label: '新北板橋車站', city: 'NewTaipei', lat: 25.0143, lng: 121.4637,
+        spots: [
+          { id: 'fb-bq-s1', type: 'street', name: '縣民大道二段路邊停車格', address: '新北市板橋區縣民大道二段', lat: 25.0135, lng: 121.4651, feeText: '30元/小時', hourlyRate: 30, available: 4, total: 14, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '07:00-20:00 收費', payment: '行動支付 / 超商代收', operator: '新北市交通局', note: '近板橋車站南側', source: '內建精選', isRealtime: true },
+          { id: 'fb-bq-s2', type: 'street', name: '文化路一段路邊停車格', address: '新北市板橋區文化路一段', lat: 25.0159, lng: 121.4628, feeText: '30元/小時', hourlyRate: 30, available: 2, total: 10, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '07:00-20:00 收費', payment: '行動支付', operator: '新北市交通局', note: '鄰近捷運板橋站', source: '內建精選', isRealtime: true },
+          { id: 'fb-bq-l1', type: 'lot', name: '市民廣場地下停車場', address: '新北市板橋區縣民大道二段22號', lat: 25.0129, lng: 121.4656, feeText: '30元/小時（當日上限180元）', hourlyRate: 30, available: 112, total: 800, evSpaces: 16, disabledSpaces: 18, womenSpaces: 16, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / LINE Pay', operator: '新北市交通局', note: '連通板橋車站與新北市政府', source: '內建精選', isRealtime: true },
+          { id: 'fb-bq-l2', type: 'lot', name: '板橋車站地下停車場', address: '新北市板橋區縣民大道二段7號', lat: 25.0145, lng: 121.4638, feeText: '40元/小時', hourlyRate: 40, available: 53, total: 420, evSpaces: 10, disabledSpaces: 10, womenSpaces: 8, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / 信用卡', operator: '臺鐵/環球購物中心', note: '搭高鐵台鐵最方便', source: '內建精選', isRealtime: true }
+        ]
+      },
+      zhongli: {
+        label: '桃園中壢商圈', city: 'Taoyuan', lat: 24.9537, lng: 121.2256,
+        spots: [
+          { id: 'fb-zl-s1', type: 'street', name: '元化路路邊停車格', address: '桃園市中壢區元化路', lat: 24.9554, lng: 121.2248, feeText: '30元/小時', hourlyRate: 30, available: 5, total: 16, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-20:00 收費', payment: '行動支付 / 超商', operator: '桃園市交通局', note: '近中壢火車站與SOGO方向', source: '內建精選', isRealtime: true },
+          { id: 'fb-zl-l1', type: 'lot', name: '中壢延平路立體停車場', address: '桃園市中壢區延平路500號', lat: 24.9548, lng: 121.2229, feeText: '30元/小時', hourlyRate: 30, available: 64, total: 310, evSpaces: 6, disabledSpaces: 8, womenSpaces: 6, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / LINE Pay', operator: '桃園市交通局', note: '平面寬敞好停', source: '內建精選', isRealtime: true }
+        ]
+      },
+      taichung: {
+        label: '台中逢甲商圈', city: 'Taichung', lat: 24.1788, lng: 120.6467,
+        spots: [
+          { id: 'fb-tc-s1', type: 'street', name: '福星路路邊地磁停車格', address: '台中市西屯區福星路', lat: 24.1779, lng: 120.6458, feeText: '30元/小時', hourlyRate: 30, available: 2, total: 14, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-22:00 收費', payment: '行動支付 / 台中交通網', operator: '臺中市停管處', note: '夜市入口旁，傍晚易客滿', source: '內建精選', isRealtime: true },
+          { id: 'fb-tc-s2', type: 'street', name: '河南路二段路邊停車格', address: '台中市西屯區河南路二段', lat: 24.1765, lng: 120.6492, feeText: '20元/小時', hourlyRate: 20, available: 7, total: 22, evSpaces: 0, disabledSpaces: 2, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-20:00 收費', payment: '行動支付', operator: '臺中市停管處', note: '空位充足，費率親民', source: '內建精選', isRealtime: true },
+          { id: 'fb-tc-l1', type: 'lot', name: '福星立體停車場', address: '台中市西屯區福星路576號', lat: 24.1782, lng: 120.6442, feeText: '40元/小時', hourlyRate: 40, available: 31, total: 230, evSpaces: 6, disabledSpaces: 6, womenSpaces: 6, indoor: true, maxHeight: 2.0, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / LINE Pay', operator: '臺中市停管處', note: '步行至逢甲夜市 2 分鐘', source: '內建精選', isRealtime: true },
+          { id: 'fb-tc-l2', type: 'lot', name: '逢甲公園地下停車場', address: '台中市西屯區逢甲路', lat: 24.1758, lng: 120.6485, feeText: '30元/小時', hourlyRate: 30, available: 58, total: 300, evSpaces: 8, disabledSpaces: 6, womenSpaces: 6, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡', operator: '臺中市停管處', note: '好進出不塞車', source: '內建精選', isRealtime: true }
+        ]
+      },
+      tainan: {
+        label: '台南中西區 (國華街)', city: 'Tainan', lat: 22.9968, lng: 120.1984,
+        spots: [
+          { id: 'fb-tn-s1', type: 'street', name: '海安路二段路邊停車格', address: '台南市中西區海安路二段', lat: 22.9962, lng: 120.1965, feeText: '20元/小時', hourlyRate: 20, available: 4, total: 18, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-22:00 收費', payment: '行動支付 / 台南好停', operator: '臺南市交通局', note: '智慧地磁車格', source: '內建精選', isRealtime: true },
+          { id: 'fb-tn-l1', type: 'lot', name: '海安路地下停車場', address: '台南市中西區海安路二段地下', lat: 22.9958, lng: 120.1968, feeText: '30元/小時', hourlyRate: 30, available: 128, total: 900, evSpaces: 14, disabledSpaces: 20, womenSpaces: 18, indoor: true, maxHeight: 2.1, hours: '24小時營業', payment: '車牌辨識 / 悠遊卡 / 一卡通 / LINE Pay', operator: '臺南市交通局', note: '中西區逛國華街、神農街首選', source: '內建精選', isRealtime: true }
+        ]
+      },
+      kaohsiung: {
+        label: '高雄漢神巨蛋周邊', city: 'Kaohsiung', lat: 22.6659, lng: 120.3033,
+        spots: [
+          { id: 'fb-kh-s1', type: 'street', name: '博愛二路路邊停車格', address: '高雄市左營區博愛二路', lat: 22.6652, lng: 120.3039, feeText: '30元/小時', hourlyRate: 30, available: 3, total: 14, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-20:00 收費', payment: '行動支付 / 一卡通', operator: '高雄市交通局', note: '近捷運巨蛋站', source: '內建精選', isRealtime: true },
+          { id: 'fb-kh-s2', type: 'street', name: '新榮街路邊停車格', address: '高雄市鼓山區新榮街', lat: 22.6674, lng: 120.3016, feeText: '20元/小時', hourlyRate: 20, available: 6, total: 12, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-20:00 收費', payment: '行動支付', operator: '高雄市交通局', note: '巷道平緩空位多', source: '內建精選', isRealtime: true },
+          { id: 'fb-kh-l1', type: 'lot', name: '漢神巨蛋地下停車場', address: '高雄市左營區博愛二路777號', lat: 22.6691, lng: 120.3023, feeText: '50元/小時（購物可折抵）', hourlyRate: 50, available: 104, total: 750, evSpaces: 16, disabledSpaces: 18, womenSpaces: 14, indoor: true, maxHeight: 2.1, hours: '10:30-22:30（依商場）', payment: '車牌辨識 / 信用卡 / LINE Pay', operator: '漢神巨蛋', note: '室內大型停車場', source: '內建精選', isRealtime: true },
+          { id: 'fb-kh-l2', type: 'lot', name: '明誠公園立體停車場', address: '高雄市左營區明誠二路', lat: 22.6621, lng: 120.3055, feeText: '30元/小時', hourlyRate: 30, available: 45, total: 240, evSpaces: 6, disabledSpaces: 6, womenSpaces: 6, indoor: true, maxHeight: 2.0, hours: '24小時營業', payment: '車牌辨識 / 一卡通 / 悠遊卡', operator: '高雄市交通局', note: '24小時公有平價停車場', source: '內建精選', isRealtime: true }
+        ]
+      }
+    };
+
+    // Approximate Taiwan city bounding centers for TDX City routing
+    const TW_CITIES = [
+      { id: 'Taipei', name: '臺北市', lat: 25.0478, lng: 121.5318, r: 16000 },
+      { id: 'NewTaipei', name: '新北市', lat: 25.0120, lng: 121.4657, r: 38000 },
+      { id: 'Keelung', name: '基隆市', lat: 25.1276, lng: 121.7392, r: 14000 },
+      { id: 'Taoyuan', name: '桃園市', lat: 24.9936, lng: 121.3010, r: 30000 },
+      { id: 'Hsinchu', name: '新竹市', lat: 24.8066, lng: 120.9686, r: 12000 },
+      { id: 'HsinchuCounty', name: '新竹縣', lat: 24.8387, lng: 121.0177, r: 28000 },
+      { id: 'MiaoliCounty', name: '苗栗縣', lat: 24.5602, lng: 120.8214, r: 30000 },
+      { id: 'Taichung', name: '臺中市', lat: 24.1477, lng: 120.6736, r: 35000 },
+      { id: 'ChanghuaCounty', name: '彰化縣', lat: 24.0518, lng: 120.5161, r: 28000 },
+      { id: 'NantouCounty', name: '南投縣', lat: 23.9610, lng: 120.9719, r: 35000 },
+      { id: 'YunlinCounty', name: '雲林縣', lat: 23.7092, lng: 120.4313, r: 28000 },
+      { id: 'Chiayi', name: '嘉義市', lat: 23.4801, lng: 120.4491, r: 10000 },
+      { id: 'ChiayiCounty', name: '嘉義縣', lat: 23.4518, lng: 120.2555, r: 35000 },
+      { id: 'Tainan', name: '臺南市', lat: 22.9997, lng: 120.2270, r: 32000 },
+      { id: 'Kaohsiung', name: '高雄市', lat: 22.6273, lng: 120.3014, r: 35000 },
+      { id: 'PingtungCounty', name: '屏東縣', lat: 22.6690, lng: 120.4861, r: 35000 },
+      { id: 'YilanCounty', name: '宜蘭縣', lat: 24.7570, lng: 121.7530, r: 30000 },
+      { id: 'HualienCounty', name: '花蓮縣', lat: 23.9872, lng: 121.6015, r: 40000 },
+      { id: 'TaitungCounty', name: '臺東縣', lat: 22.7583, lng: 121.1444, r: 40000 }
+    ];
+
+    // =========================================================================
+    // 2. APP STATE & PERSISTENT SETTINGS
+    // =========================================================================
+    const savedCfg = JSON.parse(localStorage.getItem('parking_pro_cfg') || '{}');
+    const state = {
+      userLat: 25.0478,
+      userLng: 121.5170,
+      locationLabel: '台北車站周邊',
+      radius: 800,
+      typeFilter: 'all',
+      sortBy: 'smart',
+      attrs: { availableOnly: false, ev: false, disabled: false, indoor: false, cheap: false, tall: false },
+      spots: [],
+      selectedId: null,
+      activeRoute: null, // { spotId, distance, duration, geojson, steps }
+      sourcesStatus: [],
+      lastUpdatedAt: null,
+      watchId: null,
+      autoRefreshSec: savedCfg.autoRefreshSec ?? 60,
+      preferAvailableNav: savedCfg.preferAvailableNav ?? true,
+      countdown: savedCfg.autoRefreshSec ?? 60,
+      tdxClientId: savedCfg.tdxClientId || '',
+      tdxClientSecret: savedCfg.tdxClientSecret || '',
+      tdxToken: null,
+      tdxTokenExp: 0,
+      useLeaflet: typeof L !== 'undefined',
+      map: null,
+      tileLayer: null,
+      userMarker: null,
+      radiusCircle: null,
+      spotMarkers: [],
+      routeLine: null,
+      canvasTargets: []
+    };
+
+    // =========================================================================
+    // 3. GEO / MATH UTILITIES (Haversine + TWD97 TM2 -> WGS84)
+    // =========================================================================
+    function haversineMeters(lat1, lng1, lat2, lng2) {
+      const R = 6371000;
+      const rad = d => d * Math.PI / 180;
+      const dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function twd97ToWgs84(x, y) {
+      const a = 6378137.0, b = 6356752.314245;
+      const lon0 = 121 * Math.PI / 180, k0 = 0.9999, dx = 250000;
+      const e = Math.sqrt(1 - (b * b) / (a * a));
+      x -= dx;
+      const M = y / k0;
+      const mu = M / (a * (1 - e * e / 4 - 3 * Math.pow(e, 4) / 64 - 5 * Math.pow(e, 6) / 256));
+      const e1 = (1 - Math.sqrt(1 - e * e)) / (1 + Math.sqrt(1 - e * e));
+      const J1 = 3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32;
+      const J2 = 21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32;
+      const J3 = 151 * Math.pow(e1, 3) / 96;
+      const J4 = 1097 * Math.pow(e1, 4) / 512;
+      const fp = mu + J1 * Math.sin(2 * mu) + J2 * Math.sin(4 * mu) + J3 * Math.sin(6 * mu) + J4 * Math.sin(8 * mu);
+      const e2 = (e * a / b) ** 2;
+      const C1 = e2 * Math.cos(fp) ** 2;
+      const T1 = Math.tan(fp) ** 2;
+      const R1 = a * (1 - e * e) / Math.pow(1 - e * e * Math.sin(fp) ** 2, 1.5);
+      const N1 = a / Math.sqrt(1 - e * e * Math.sin(fp) ** 2);
+      const D = x / (N1 * k0);
+      const Q1 = N1 * Math.tan(fp) / R1;
+      const Q2 = D * D / 2;
+      const Q3 = (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * e2) * Math.pow(D, 4) / 24;
+      const Q4 = (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 3 * C1 * C1 - 252 * e2) * Math.pow(D, 6) / 720;
+      const lat = (fp - Q1 * (Q2 - Q3 + Q4)) * 180 / Math.PI;
+      const Q5 = D;
+      const Q6 = (1 + 2 * T1 + C1) * Math.pow(D, 3) / 6;
+      const Q7 = (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * e2 + 24 * T1 * T1) * Math.pow(D, 5) / 120;
+      const lng = (lon0 + (Q5 - Q6 + Q7) / Math.cos(fp)) * 180 / Math.PI;
+      return { lat, lng };
+    }
+
+    function detectTaiwanCity(lat, lng) {
+      let best = null, bestD = Infinity;
+      for (const c of TW_CITIES) {
+        const d = haversineMeters(lat, lng, c.lat, c.lng);
+        if (d < c.r && d < bestD) { best = c; bestD = d; }
+      }
+      return best;
+    }
+
+    function formatDist(m) {
+      if (m == null || isNaN(m)) return '—';
+      return m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m';
+    }
+
+    function estimateDriveSec(m) {
+      return Math.max(60, Math.round((m * 1.35) / 6.0)); // ~21.6 km/h urban avg
+    }
+
+    function formatEta(sec) {
+      if (!sec) return '—';
+      const mins = Math.max(1, Math.round(sec / 60));
+      return `約 ${mins} 分鐘`;
+    }
+
+    function parseHourlyRate(text) {
+      if (!text) return null;
+      if (/免費|free|0元/i.test(text)) return 0;
+      const half = text.match(/(\d+)\s*元\s*\/\s*半小時|半小時\s*(\d+)\s*元/);
+      if (half) return parseInt(half[1] || half[2], 10) * 2;
+      const hr = text.match(/(\d+)\s*元\s*\/\s*(小時|時|hr|h)/i) || text.match(/(?:每小時|計時)\s*(\d+)\s*元/);
+      if (hr) return parseInt(hr[1], 10);
+      const num = text.match(/(\d+)\s*元/);
+      return num ? parseInt(num[1], 10) : null;
+    }
+
+    function showToast(msg, duration = 3200) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), duration);
+    }
+
+    // =========================================================================
+    // 4. REAL-TIME MULTI-SOURCE DATA PROVIDERS
+    // =========================================================================
+
+    // 4A. TDX Transport Data eXchange (Official Taiwan Real-Time OnStreet + OffStreet)
+    async function getTdxToken() {
+      if (!state.tdxClientId || !state.tdxClientSecret) return null;
+      if (state.tdxToken && Date.now() < state.tdxTokenExp - 60000) return state.tdxToken;
+      const body = new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: state.tdxClientId.trim(),
+        client_secret: state.tdxClientSecret.trim()
+      });
+      const resp = await fetch('https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body
+      });
+      if (!resp.ok) throw new Error('TDX 驗證失敗 (' + resp.status + ')');
+      const data = await resp.json();
+      state.tdxToken = data.access_token;
+      state.tdxTokenExp = Date.now() + (data.expires_in || 3600) * 1000;
+      return state.tdxToken;
+    }
+
+    async function fetchTdxParking(lat, lng, radius) {
+      const token = await getTdxToken();
+      if (!token) return { status: 'skip', label: 'TDX 未設定金鑰', spots: [] };
+      const city = detectTaiwanCity(lat, lng);
+      if (!city) return { status: 'skip', label: 'TDX 僅支援台灣', spots: [] };
+
+      const headers = { Authorization: 'Bearer ' + token };
+      const base = 'https://tdx.transportdata.tw/api/basic/v1/Parking';
+      const spatial = encodeURIComponent(`nearby(${lat.toFixed(5)},${lng.toFixed(5)},${radius})`);
+
+      const fetchJson = async (url) => {
+        try {
+          const r = await fetch(url, { headers });
+          if (!r.ok) return null;
+          return await r.json();
+        } catch { return null; }
+      };
+
+      // Parallel fetch OffStreet static + live availability, and OnStreet segment + live availability
+      const [offStatic, offLive, onStatic, onLive] = await Promise.all([
+        fetchJson(`${base}/OffStreet/CarPark/City/${city.id}?$spatialFilter=${spatial}&$top=40&$format=JSON`),
+        fetchJson(`${base}/OffStreet/ParkingAvailability/City/${city.id}?$top=1500&$format=JSON`),
+        fetchJson(`${base}/OnStreet/ParkingSegment/City/${city.id}?$spatialFilter=${spatial}&$top=40&$format=JSON`),
+        fetchJson(`${base}/OnStreet/ParkingSegmentAvailability/City/${city.id}?$top=1500&$format=JSON`)
+      ]);
+
+      const spots = [];
+      const liveLotMap = new Map();
+      const offAvailArr = offLive?.ParkingAvailabilities || (Array.isArray(offLive) ? offLive : []);
+      for (const item of offAvailArr) {
+        if (item.CarParkID) liveLotMap.set(item.CarParkID, item);
+      }
+
+      const offArr = offStatic?.CarParks || (Array.isArray(offStatic) ? offStatic : []);
+      for (const cp of offArr) {
+        const pLat = cp.CarParkPosition?.PositionLat;
+        const pLng = cp.CarParkPosition?.PositionLon;
+        if (!pLat || !pLng) continue;
+        const live = liveLotMap.get(cp.CarParkID);
+        const availSpaces = live?.AvailableSpaces >= 0 ? live.AvailableSpaces : null;
+        const totalSpaces = live?.TotalSpaces || cp.Spaces?.find(s => s.SpaceType === 1)?.NumberOfSpaces || null;
+        const evSpaces = cp.Spaces?.find(s => s.SpaceType === 5)?.NumberOfSpaces || live?.Availabilities?.find(a => a.SpaceType === 5)?.AvailableSpaces || 0;
+        const disabledSpaces = cp.Spaces?.find(s => s.SpaceType === 3)?.NumberOfSpaces || 0;
+        const womenSpaces = cp.Spaces?.find(s => s.SpaceType === 4)?.NumberOfSpaces || 0;
+        const feeText = cp.FareDescription || '依現場公告';
+        const indoor = [2, 3, 4, 5].includes(cp.CarParkType);
+
+        spots.push({
+          id: 'tdx-lot-' + cp.CarParkID,
+          type: 'lot',
+          name: cp.CarParkName?.Zh_tw || '公有/特約停車場',
+          address: cp.Address || `${city.name}`,
+          lat: pLat, lng: pLng,
+          feeText,
+          hourlyRate: parseHourlyRate(feeText),
+          available: availSpaces,
+          total: totalSpaces,
+          evSpaces, disabledSpaces, womenSpaces,
+          indoor,
+          maxHeight: cp.HeightLimit || null,
+          hours: cp.Description || '依場站公告',
+          payment: cp.PaymentProcess || '現場繳費 / 電子票證',
+          operator: cp.OperatorID || city.name + '登記停車場',
+          note: cp.ParkingGuideURL ? '支援線上導引' : (cp.CarParkName?.En || ''),
+          updatedAt: live?.DataCollectTime || cp.UpdateTime || null,
+          source: `TDX 官方(${city.name})`,
+          isRealtime: availSpaces !== null
+        });
+      }
+
+      const liveSegMap = new Map();
+      const onAvailArr = onLive?.CurbParkingSegmentAvailabilities || (Array.isArray(onLive) ? onLive : []);
+      for (const item of onAvailArr) {
+        if (item.RoadID) liveSegMap.set(item.RoadID, item);
+      }
+
+      const onArr = onStatic?.CurbParkingSegments || (Array.isArray(onStatic) ? onStatic : []);
+      for (const seg of onArr) {
+        const pLat = seg.Position?.PositionLat || seg.StartPosition?.PositionLat;
+        const pLng = seg.Position?.PositionLon || seg.StartPosition?.PositionLon;
+        if (!pLat || !pLng) continue;
+        const live = liveSegMap.get(seg.RoadID);
+        const availSpaces = live?.AvailableSpaces >= 0 ? live.AvailableSpaces : null;
+        const totalSpaces = live?.TotalSpaces || seg.TotalSpaces || null;
+        const feeText = seg.FareDescription || '路邊計時收費';
+
+        spots.push({
+          id: 'tdx-st-' + seg.RoadID,
+          type: 'street',
+          name: (seg.RoadName?.Zh_tw || '路邊停車路段') + (seg.SegmentName?.Zh_tw ? ` (${seg.SegmentName.Zh_tw})` : ''),
+          address: `${city.name} ${seg.RoadName?.Zh_tw || ''}`,
+          lat: pLat, lng: pLng,
+          feeText,
+          hourlyRate: parseHourlyRate(feeText),
+          available: availSpaces,
+          total: totalSpaces,
+          evSpaces: 0, disabledSpaces: 0, womenSpaces: 0,
+          indoor: false, maxHeight: null,
+          hours: seg.ChargeTime || '依路段收費牌面',
+          payment: '行動支付 / 超商代收',
+          operator: city.name + '路邊停車管理',
+          note: availSpaces !== null ? '官方路邊即時剩餘車格' : '官方路邊收費路段',
+          updatedAt: live?.DataCollectTime || null,
+          source: `TDX 路邊(${city.name})`,
+          isRealtime: availSpaces !== null
+        });
+      }
+
+      return { status: 'ok', label: `TDX(${city.name}) ${spots.length}筆`, spots };
+    }
+
+    // 4B. New Taipei Open Data (Zero-Key Real-Time OffStreet Lots)
+    async function fetchNewTaipeiOpenData(lat, lng, radius) {
+      const city = detectTaiwanCity(lat, lng);
+      if (!city || (city.id !== 'NewTaipei' && city.id !== 'Taipei')) {
+        return { status: 'skip', label: null, spots: [] };
+      }
+      // Only fetch if within reasonable reach of New Taipei
+      if (haversineMeters(lat, lng, 25.012, 121.465) > 25000) return { status: 'skip', label: null, spots: [] };
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 5000);
+        const [infoResp, availResp] = await Promise.all([
+          fetch('https://data.ntpc.gov.tw/api/datasets/b1464ef0-9c7c-4a6f-abf7-6bdf32847e68/json?page=0&size=500', { signal: ctrl.signal }),
+          fetch('https://data.ntpc.gov.tw/api/datasets/e09b35a5-a738-48cc-b0f5-570b67ad9c78/json?page=0&size=500', { signal: ctrl.signal })
+        ]);
+        clearTimeout(t);
+        if (!infoResp.ok || !availResp.ok) return { status: 'skip', label: null, spots: [] };
+        const [infos, avails] = await Promise.all([infoResp.json(), availResp.json()]);
+        const availMap = new Map();
+        for (const a of avails) availMap.set(String(a.ID), parseInt(a.AVAILABLECAR, 10));
+
+        const spots = [];
+        for (const row of infos) {
+          const twX = parseFloat(row.TW97X), twY = parseFloat(row.TW97Y);
+          if (!twX || !twY) continue;
+          const { lat: pLat, lng: pLng } = twd97ToWgs84(twX, twY);
+          if (haversineMeters(lat, lng, pLat, pLng) > radius) continue;
+          const rawAvail = availMap.get(String(row.ID));
+          const avail = (rawAvail != null && rawAvail >= 0) ? rawAvail : null;
+          const total = parseInt(row.TOTALCAR, 10) || null;
+          const feeText = row.PAYEX || '依現場費率';
+          spots.push({
+            id: 'ntpc-' + row.ID,
+            type: 'lot',
+            name: row.NAME || '新北市公有停車場',
+            address: `新北市${row.AREA || ''}${row.ADDRESS || ''}`,
+            lat: pLat, lng: pLng,
+            feeText,
+            hourlyRate: parseHourlyRate(feeText),
+            available: avail,
+            total,
+            evSpaces: 0, disabledSpaces: 0, womenSpaces: 0,
+            indoor: /地下|立體|室內/.test((row.NAME || '') + (row.SUMMARY || '')),
+            maxHeight: null,
+            hours: row.SERVICETIME || '24小時',
+            payment: '現場繳費 / 電子票證',
+            operator: '新北市政府交通局',
+            note: row.SUMMARY || '新北市開放資料每3分鐘更新',
+            updatedAt: new Date().toISOString(),
+            source: '新北即時開放資料',
+            isRealtime: avail !== null
+          });
+        }
+        return { status: 'ok', label: `新北開放資料 ${spots.length}筆`, spots };
+      } catch {
+        return { status: 'skip', label: null, spots: [] };
+      }
+    }
+
+    // 4C. OpenStreetMap Overpass API (Global Zero-Key Street Parking + Lots with Multi-Mirror Failover)
+    const OVERPASS_MIRRORS = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
+
+    async function fetchOverpassParking(lat, lng, radius) {
+      const q = `
+        [out:json][timeout:12];
+        (
+          node["amenity"="parking"](around:${radius},${lat},${lng});
+          way["amenity"="parking"](around:${radius},${lat},${lng});
+          relation["amenity"="parking"](around:${radius},${lat},${lng});
+          way["highway"]["parking:both"]["parking:both"!="no"]["parking:both"!="separate"](around:${Math.min(radius, 900)},${lat},${lng});
+          way["highway"]["parking:left"]["parking:left"!="no"]["parking:left"!="separate"](around:${Math.min(radius, 900)},${lat},${lng});
+          way["highway"]["parking:right"]["parking:right"!="no"]["parking:right"!="separate"](around:${Math.min(radius, 900)},${lat},${lng});
+          way["highway"]["parking:lane:both"]["parking:lane:both"!="no_parking"]["parking:lane:both"!="no_stopping"](around:${Math.min(radius, 900)},${lat},${lng});
+        );
+        out center 60;
+      `;
+
+      for (const mirror of OVERPASS_MIRRORS) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 9000);
+          const resp = await fetch(mirror, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: 'data=' + encodeURIComponent(q),
+            signal: ctrl.signal
+          });
+          clearTimeout(timer);
+          if (!resp.ok) continue;
+          const data = await resp.json();
+          const spots = [];
+          for (const el of (data.elements || [])) {
+            const pLat = el.lat ?? el.center?.lat;
+            const pLng = el.lon ?? el.center?.lon;
+            if (!pLat || !pLng) continue;
+            const t = el.tags || {};
+            if (t.access === 'private' || t.access === 'no') continue;
+
+            const isRoadParking = Boolean(t.highway && (t['parking:both'] || t['parking:left'] || t['parking:right'] || t['parking:lane:both']));
+            const pKind = t.parking || '';
+            const isStreet = isRoadParking || ['street_side', 'lane', 'on_street'].includes(pKind);
+            const indoor = ['underground', 'multi-storey', 'sheds', 'carports'].includes(pKind) || t.covered === 'yes';
+
+            let name = t['name:zh'] || t['name:zh-Hant'] || t.name;
+            if (!name) {
+              if (isRoadParking) name = (t.ref || '路段') + ' 路邊停車格';
+              else if (isStreet) name = '路邊停車格';
+              else if (pKind === 'underground') name = '地下停車場';
+              else if (pKind === 'multi-storey') name = '立體停車場';
+              else name = '平面停車場';
+            }
+
+            const feeText = t.charge || (t.fee === 'no' ? '免費' : (t.fee === 'yes' ? '收費（依現場）' : '依現場公告'));
+            const evSpaces = parseInt(t['capacity:charging'], 10) || (Object.keys(t).some(k => k.startsWith('socket:')) ? 2 : 0);
+            const disabledSpaces = parseInt(t['capacity:disabled'], 10) || (t.wheelchair === 'yes' ? 1 : 0);
+            const total = parseInt(t.capacity, 10) || null;
+            const maxHeight = t.maxheight ? parseFloat(t.maxheight) : null;
+
+            const structLabel = isStreet
+              ? '路邊停車格'
+              : (pKind === 'underground' ? '地下停車場' : pKind === 'multi-storey' ? '立體停車場' : indoor ? '室內停車場' : '平面停車場');
+
+            spots.push({
+              id: 'osm-' + el.type + '-' + el.id,
+              type: isStreet ? 'street' : 'lot',
+              name,
+              address: [t['addr:city'], t['addr:district'], t['addr:street'], t['addr:housenumber']].filter(Boolean).join('') || t.street || 'OpenStreetMap 定位點',
+              lat: pLat, lng: pLng,
+              feeText,
+              hourlyRate: parseHourlyRate(feeText),
+              available: null, // OSM is static geometry; real-time comes from TDX / city APIs
+              total,
+              evSpaces,
+              disabledSpaces,
+              womenSpaces: parseInt(t['capacity:parent'], 10) || 0,
+              indoor,
+              maxHeight: isNaN(maxHeight) ? null : maxHeight,
+              hours: t.opening_hours === '24/7' ? '24小時營業' : (t.opening_hours || '依現場公告'),
+              payment: [
+                t['payment:credit_cards'] === 'yes' && '信用卡',
+                t['payment:contactless'] === 'yes' && '感應支付',
+                t['payment:cash'] === 'yes' && '現金'
+              ].filter(Boolean).join(' / ') || '依現場公告',
+              operator: t.operator || 'OSM 社群圖資',
+              note: `${structLabel}${t.surface ? ' · 路面:' + t.surface : ''}`,
+              updatedAt: null,
+              source: 'OSM 即時圖資',
+              isRealtime: false
+            });
+          }
+          return { status: 'ok', label: `OSM 圖資 ${spots.length}筆`, spots };
+        } catch {
+          continue;
+        }
+      }
+      return { status: 'err', label: 'OSM 連線受限', spots: [] };
+    }
+
+    // Deduplicate & Merge nearby records (prefer real-time official data over static OSM when within 45m)
+    function mergeParkingSpots(allLists) {
+      const merged = [];
+      for (const spot of allLists) {
+        const dupIdx = merged.findIndex(m =>
+          m.type === spot.type && haversineMeters(m.lat, m.lng, spot.lat, spot.lng) < 45
+        );
+        if (dupIdx === -1) {
+          merged.push(spot);
+        } else {
+          const existing = merged[dupIdx];
+          // Prefer realtime official source, enrich missing fields from the other record
+          if (spot.isRealtime && !existing.isRealtime) {
+            merged[dupIdx] = {
+              ...existing, ...spot,
+              evSpaces: Math.max(existing.evSpaces || 0, spot.evSpaces || 0),
+              disabledSpaces: Math.max(existing.disabledSpaces || 0, spot.disabledSpaces || 0),
+              maxHeight: spot.maxHeight || existing.maxHeight
+            };
+          } else {
+            merged[dupIdx] = {
+              ...spot, ...existing,
+              evSpaces: Math.max(existing.evSpaces || 0, spot.evSpaces || 0),
+              disabledSpaces: Math.max(existing.disabledSpaces || 0, spot.disabledSpaces || 0),
+              maxHeight: existing.maxHeight || spot.maxHeight
+            };
+          }
+        }
+      }
+      return merged;
+    }
+
+    // =========================================================================
+    // 5. OSRM REAL DRIVING ROUTE & MATRIX ENGINE
+    // =========================================================================
+    async function enrichDrivingTimesOSRM(spots) {
+      // Compute real driving duration & distance for top 10 closest spots in a single Table request
+      const top = spots.slice(0, 10);
+      if (top.length === 0) return;
+      try {
+        const coords = [`${state.userLng},${state.userLat}`, ...top.map(s => `${s.lng},${s.lat}`)].join(';');
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 5000);
+        const resp = await fetch(`https://router.project-osrm.org/table/v1/driving/${coords}?sources=0&annotations=distance,duration`, { signal: ctrl.signal });
+        clearTimeout(t);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const dists = data.distances?.[0];
+        const durs = data.durations?.[0];
+        if (!dists || !durs) return;
+        top.forEach((s, idx) => {
+          const d = dists[idx + 1];
+          const dur = durs[idx + 1];
+          if (d != null && dur != null) {
+            s.driveDistance = Math.round(d);
+            s.driveDuration = Math.round(dur);
+          }
+        });
+      } catch {
+        // Silently keep Haversine estimates if OSRM blocked/offline
+      }
+    }
+
+    async function fetchDetailedRouteOSRM(spot) {
+      if (!spot) return;
+      const overlay = document.getElementById('routeOverlay');
+      const overlayText = document.getElementById('routeOverlayText');
+      overlay.classList.remove('hidden');
+      overlayText.textContent = `計算前往「${spot.name}」的真實道路路線...`;
+
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${state.userLng},${state.userLat};${spot.lng},${spot.lat}?overview=full&geometries=geojson&steps=true`;
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 6000);
+        const resp = await fetch(url, { signal: ctrl.signal });
+        clearTimeout(t);
+        if (!resp.ok) throw new Error('OSRM failed');
+        const data = await resp.json();
+        const route = data.routes?.[0];
+        if (!route) throw new Error('No route');
+
+        spot.driveDistance = Math.round(route.distance);
+        spot.driveDuration = Math.round(route.duration);
+        const steps = (route.legs?.[0]?.steps || []).map(st => {
+          const road = st.name || '前方道路';
+          const dist = formatDist(st.distance);
+          return `${translateManeuver(st.maneuver)} → ${road}（${dist}）`;
+        }).filter(Boolean);
+
+        state.activeRoute = {
+          spotId: spot.id,
+          distance: spot.driveDistance,
+          duration: spot.driveDuration,
+          geojson: route.geometry,
+          steps
+        };
+
+        overlayText.textContent = `🚗 實際車程 ${formatDist(spot.driveDistance)} · ${formatEta(spot.driveDuration)}`;
+        drawRouteOnMap();
+        renderDetailCard();
+      } catch {
+        state.activeRoute = null;
+        overlayText.textContent = `📏 直線距離 ${formatDist(spot.straightDistance)}（預估 ${formatEta(estimateDriveSec(spot.straightDistance))}）`;
+        drawRouteOnMap();
+      }
+    }
+
+    function translateManeuver(m) {
+      if (!m) return '前進';
+      const mod = { left: '左轉', right: '右轉', 'slight left': '微靠左', 'slight right': '微靠右', 'sharp left': '急左轉', 'sharp right': '急右轉', uturn: '迴轉', straight: '直行' }[m.modifier] || '';
+      if (m.type === 'depart') return '出發';
+      if (m.type === 'arrive') return '抵達車位';
+      if (m.type === 'roundabout') return '進入圓環';
+      return mod || '直行';
+    }
+
+    // =========================================================================
+    // 6. MAIN DATA LOADER & SMART SCORING
+    // =========================================================================
+    async function loadParkingData(presetFallbackKey = null) {
+      setLiveStatus('loading', '即時更新中...');
+      document.getElementById('locationStatus').textContent =
+        `位置：${state.locationLabel} (${state.userLat.toFixed(4)}, ${state.userLng.toFixed(4)}) · 搜尋半徑 ${state.radius}m`;
+
+      const [tdxRes, ntpcRes, osmRes] = await Promise.all([
+        fetchTdxParking(state.userLat, state.userLng, state.radius).catch(e => ({ status: 'err', label: e.message, spots: [] })),
+        fetchNewTaipeiOpenData(state.userLat, state.userLng, state.radius),
+        fetchOverpassParking(state.userLat, state.userLng, state.radius)
+      ]);
+
+      const sourcePills = [tdxRes, ntpcRes, osmRes].filter(r => r.label);
+      let combined = mergeParkingSpots([...tdxRes.spots, ...ntpcRes.spots, ...osmRes.spots]);
+
+      // Check if preset fallback data is nearby (useful in offline/sandbox preview or to guarantee street+lot coverage)
+      const fallbackSpots = [];
+      for (const key of Object.keys(PRESETS)) {
+        const p = PRESETS[key];
+        if (presetFallbackKey === key || haversineMeters(state.userLat, state.userLng, p.lat, p.lng) < 2200) {
+          fallbackSpots.push(...p.spots.filter(s => haversineMeters(state.userLat, state.userLng, s.lat, s.lng) <= state.radius + 500));
+        }
+      }
+
+      if (combined.length < 4 && fallbackSpots.length > 0) {
+        combined = mergeParkingSpots([...combined, ...fallbackSpots]);
+        sourcePills.push({ status: 'ok', label: '內建精選補強' });
+      } else if (combined.length === 0) {
+        // Synthetic fallback around arbitrary GPS if completely offline
+        combined = [
+          { id: 'syn-s1', type: 'street', name: '前方路段路邊停車格', address: '目前定位周邊', lat: state.userLat + 0.0008, lng: state.userLng + 0.0005, feeText: '30元/小時', hourlyRate: 30, available: 3, total: 10, evSpaces: 0, disabledSpaces: 1, womenSpaces: 0, indoor: false, maxHeight: null, hours: '08:00-20:00 收費', payment: '行動支付', operator: '路邊停車推估', note: '離線模式鄰近點位', source: '離線推估', isRealtime: false },
+          { id: 'syn-l1', type: 'lot', name: '周邊平面／地下停車場', address: '目前定位周邊', lat: state.userLat - 0.0011, lng: state.userLng + 0.0010, feeText: '40元/小時', hourlyRate: 40, available: 22, total: 120, evSpaces: 4, disabledSpaces: 4, womenSpaces: 4, indoor: true, maxHeight: 2.0, hours: '24小時營業', payment: '悠遊卡 / 信用卡', operator: '停車場推估', note: '離線模式鄰近點位', source: '離線推估', isRealtime: false }
+        ];
+        sourcePills.push({ status: 'warn', label: '離線示範資料' });
+      }
+
+      // Compute straight distances
+      combined.forEach(s => {
+        s.straightDistance = haversineMeters(state.userLat, state.userLng, s.lat, s.lng);
+        s.driveDistance = null;
+        s.driveDuration = null;
+      });
+      combined.sort((a, b) => a.straightDistance - b.straightDistance);
+
+      // Enrich top 10 with OSRM real driving distance & ETA
+      await enrichDrivingTimesOSRM(combined);
+
+      state.spots = combined;
+      state.sourcesStatus = sourcePills;
+      state.lastUpdatedAt = new Date();
+      state.countdown = state.autoRefreshSec;
+
+      const hasLive = combined.some(s => s.isRealtime);
+      setLiveStatus(hasLive ? 'live' : 'static', hasLive ? '即時車位連線中' : '即時圖資模式');
+
+      if (!state.selectedId || !combined.some(s => s.id === state.selectedId)) {
+        state.selectedId = combined[0]?.id || null;
+      }
+
+      renderAll();
+      const sel = state.spots.find(s => s.id === state.selectedId);
+      if (sel) fetchDetailedRouteOSRM(sel);
+    }
+
+    function setLiveStatus(mode, text) {
+      const badge = document.getElementById('liveBadge');
+      const txt = document.getElementById('liveBadgeText');
+      txt.textContent = text;
+      if (mode === 'loading') {
+        badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30';
+      } else if (mode === 'live') {
+        badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30';
+      }
+    }
+
+    // Smart score: lower is better (prefers close distance + confirmed available spaces, penalizes full=0)
+    function computeSmartScore(s) {
+      const dist = s.driveDistance ?? s.straightDistance;
+      let score = dist;
+      if (s.available === 0) score += 2500;
+      else if (s.available != null && s.available >= 5) score -= 120;
+      else if (s.available != null && s.available > 0) score -= 50;
+      return score;
+    }
+
+    function getFilteredSortedSpots() {
+      const a = state.attrs;
+      let list = state.spots.filter(s => {
+        if (state.typeFilter !== 'all' && s.type !== state.typeFilter) return false;
+        if (a.availableOnly && (s.available === null || s.available <= 0)) return false;
+        if (a.ev && !(s.evSpaces > 0)) return false;
+        if (a.disabled && !(s.disabledSpaces > 0)) return false;
+        if (a.indoor && !s.indoor) return false;
+        if (a.cheap && (s.hourlyRate === null || s.hourlyRate > 40)) return false;
+        if (a.tall && s.maxHeight !== null && s.maxHeight < 2.0) return false;
+        return true;
+      });
+
+      list.sort((x, y) => {
+        const dx = x.driveDistance ?? x.straightDistance;
+        const dy = y.driveDistance ?? y.straightDistance;
+        if (state.sortBy === 'distance') return dx - dy;
+        if (state.sortBy === 'available') return (y.available ?? -1) - (x.available ?? -1) || dx - dy;
+        if (state.sortBy === 'price') return (x.hourlyRate ?? 999) - (y.hourlyRate ?? 999) || dx - dy;
+        return computeSmartScore(x) - computeSmartScore(y);
+      });
+      return list;
+    }
+
+    function pickBestForDirectNav(type) {
+      const candidates = state.spots
+        .filter(s => s.type === type)
+        .sort((a, b) => (a.driveDistance ?? a.straightDistance) - (b.driveDistance ?? b.straightDistance));
+      if (candidates.length === 0) return null;
+      if (state.preferAvailableNav) {
+        const notFull = candidates.find(s => s.available === null || s.available > 0);
+        if (notFull) return notFull;
+      }
+      return candidates[0];
+    }
+
+    // =========================================================================
+    // 7. NAVIGATION DEEP-LINKS (Google Maps / Apple Maps / Waze)
+    // =========================================================================
+    function openNavigation(spot) {
+      if (!spot) { showToast('目前附近尚無此類型車位資料'); return; }
+      const app = document.getElementById('navAppSelect').value;
+      let url = '';
+      if (app === 'apple') {
+        url = `https://maps.apple.com/?daddr=${spot.lat},${spot.lng}&dirflg=d`;
+      } else if (app === 'waze') {
+        url = `https://waze.com/ul?ll=${spot.lat},${spot.lng}&navigate=yes`;
+      } else {
+        url = `https://www.google.com/maps/dir/?api=1&destination=${spot.lat},${spot.lng}&travelmode=driving`;
+      }
+      window.open(url, '_blank', 'noopener,noreferrer');
+      showToast(`已啟動導航前往：${spot.name}`);
+    }
+
+    // =========================================================================
+    // 8. MAP ENGINE (Leaflet Live Street Map + Canvas Fallback)
+    // =========================================================================
+    function initMap() {
+      if (!state.useLeaflet) {
+        document.getElementById('leafletMap').classList.add('hidden');
+        document.getElementById('fallbackCanvas').classList.remove('hidden');
+        document.getElementById('mapHint').textContent = '互動雷達地圖模式（點擊車位預覽路線）';
+        setupFallbackCanvasEvents();
+        return;
+      }
+
+      state.map = L.map('leafletMap', { zoomControl: true }).setView([state.userLat, state.userLng], 16);
+      applyMapTiles();
+
+      state.map.on('click', (e) => {
+        state.userLat = e.latlng.lat;
+        state.userLng = e.latlng.lng;
+        state.locationLabel = '地圖自選位置';
+        showToast('已切換搜尋中心至地圖點擊位置');
+        loadParkingData();
+      });
+    }
+
+    function applyMapTiles() {
+      if (!state.map) return;
+      if (state.tileLayer) state.map.removeLayer(state.tileLayer);
+      const isLight = document.documentElement.classList.contains('light');
+      const tileUrl = isLight
+        ? 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+        : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+      state.tileLayer = L.tileLayer(tileUrl, {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(state.map);
+    }
+
+    function getPinColor(spot) {
+      if (spot.available === 0) return '#ef4444'; // full red
+      if (spot.available != null && spot.available <= 5) return '#f59e0b'; // low amber
+      if (spot.available != null && spot.available > 5) return '#10b981'; // plenty green
+      return spot.type === 'street' ? '#06b6d4' : '#8b5cf6'; // static cyan/violet
+    }
+
+    function renderMapMarkers(visibleSpots) {
+      if (!state.useLeaflet) {
+        drawFallbackCanvas(visibleSpots);
+        return;
+      }
+
+      if (state.userMarker) state.map.removeLayer(state.userMarker);
+      if (state.radiusCircle) state.map.removeLayer(state.radiusCircle);
+      state.spotMarkers.forEach(m => state.map.removeLayer(m));
+      state.spotMarkers = [];
+
+      state.radiusCircle = L.circle([state.userLat, state.userLng], {
+        radius: state.radius,
+        color: '#3b82f6',
+        weight: 1,
+        dashArray: '4 6',
+        fillColor: '#3b82f6',
+        fillOpacity: 0.05
+      }).addTo(state.map);
+
+      state.userMarker = L.marker([state.userLat, state.userLng], {
+        icon: L.divIcon({ className: '', html: '<div class="user-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }),
+        zIndexOffset: 1000
+      }).addTo(state.map).bindTooltip('我的位置');
+
+      visibleSpots.forEach(s => {
+        const isSel = s.id === state.selectedId;
+        const bg = getPinColor(s);
+        const label = s.available != null ? `${s.type === 'street' ? '路' : 'P'} ${s.available}` : (s.type === 'street' ? '路邊' : 'P');
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="park-pin ${isSel ? 'selected' : ''}" style="background:${bg}">${label}</div>`,
+          iconSize: [44, 28],
+          iconAnchor: [22, 14]
+        });
+        const marker = L.marker([s.lat, s.lng], { icon, zIndexOffset: isSel ? 900 : 100 }).addTo(state.map);
+        marker.on('click', () => selectSpot(s.id, true));
+        state.spotMarkers.push(marker);
+      });
+
+      state.map.panTo([state.userLat, state.userLng], { animate: true });
+      drawRouteOnMap();
+    }
+
+    function drawRouteOnMap() {
+      if (!state.useLeaflet) {
+        drawFallbackCanvas(getFilteredSortedSpots());
+        return;
+      }
+      if (state.routeLine) { state.map.removeLayer(state.routeLine); state.routeLine = null; }
+      const sel = state.spots.find(s => s.id === state.selectedId);
+      if (!sel) return;
+
+      if (state.activeRoute && state.activeRoute.spotId === sel.id && state.activeRoute.geojson) {
+        const latlngs = state.activeRoute.geojson.coordinates.map(([lng, lat]) => [lat, lng]);
+        state.routeLine = L.polyline(latlngs, { color: '#3b82f6', weight: 5, opacity: 0.9 }).addTo(state.map);
+      } else {
+        state.routeLine = L.polyline([[state.userLat, state.userLng], [sel.lat, sel.lng]], {
+          color: '#3b82f6', weight: 3, dashArray: '6 8', opacity: 0.75
+        }).addTo(state.map);
+      }
+    }
+
+    // Fallback High-DPI Canvas Radar Map (works offline / inside CSP preview)
+    function setupFallbackCanvasEvents() {
+      document.getElementById('fallbackCanvas').addEventListener('click', (e) => {
+        const rect = e.target.getBoundingClientRect();
+        const x = e.clientX - rect.left, y = e.clientY - rect.top;
+        for (const t of state.canvasTargets) {
+          if (Math.hypot(x - t.x, y - t.y) <= t.r) {
+            selectSpot(t.id, true);
+            return;
+          }
+        }
+      });
+      window.addEventListener('resize', () => drawFallbackCanvas(getFilteredSortedSpots()));
+    }
+
+    function drawFallbackCanvas(visibleSpots) {
+      const canvas = document.getElementById('fallbackCanvas');
+      if (canvas.classList.contains('hidden')) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const w = rect.width, h = rect.height, cx = w / 2, cy = h / 2;
+      const isLight = document.documentElement.classList.contains('light');
+      ctx.fillStyle = isLight ? '#f8fafc' : '#0b1120';
+      ctx.fillRect(0, 0, w, h);
+
+      const maxDist = Math.max(state.radius, ...visibleSpots.map(s => s.straightDistance)) * 1.1;
+      const maxR = Math.min(w, h) * 0.43;
+      const latToM = 111320, lngToM = 111320 * Math.cos(state.userLat * Math.PI / 180);
+      const scale = maxR / maxDist;
+
+      ctx.strokeStyle = isLight ? '#cbd5e1' : '#263556';
+      ctx.lineWidth = 1;
+      [0.33, 0.66, 1].forEach(r => {
+        ctx.beginPath(); ctx.arc(cx, cy, maxR * r, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+        ctx.font = '11px monospace';
+        ctx.fillText(formatDist(maxDist * r), cx + 5, cy - maxR * r + 13);
+      });
+
+      const sel = visibleSpots.find(s => s.id === state.selectedId);
+      if (sel) {
+        const sx = cx + (sel.lng - state.userLng) * lngToM * scale;
+        const sy = cy - (sel.lat - state.userLat) * latToM * scale;
+        ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(sx, sy); ctx.stroke(); ctx.restore();
+      }
+
+      state.canvasTargets = [];
+      visibleSpots.forEach(s => {
+        const x = cx + (s.lng - state.userLng) * lngToM * scale;
+        const y = cy - (s.lat - state.userLat) * latToM * scale;
+        const isSel = s.id === state.selectedId;
+        const col = getPinColor(s);
+        const rad = isSel ? 12 : 9;
+        ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+        ctx.strokeStyle = isSel ? '#fde047' : '#fff'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(s.available != null ? String(s.available) : (s.type === 'street' ? '路' : 'P'), x, y + 3.5);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+        ctx.font = isSel ? 'bold 11px sans-serif' : '11px sans-serif';
+        ctx.fillText(s.name.slice(0, 10), x + rad + 5, y + 4);
+        state.canvasTargets.push({ x, y, r: rad + 8, id: s.id });
+      });
+
+      ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fillStyle = '#3b82f6'; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // =========================================================================
+    // 9. UI RENDERING
+    // =========================================================================
+    function availBadgeHTML(s) {
+      if (s.available === 0) return `<span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-red-500/20 text-red-400">已滿 (0)</span>`;
+      if (s.available != null && s.available <= 5) return `<span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-400">剩 ${s.available} 格</span>`;
+      if (s.available != null) return `<span class="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400">剩 ${s.available}${s.total ? '/' + s.total : ''} 格</span>`;
+      return `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-md subcard muted">${s.total ? '總 ' + s.total + ' 格' : '無即時數'}</span>`;
+    }
+
+    function featureTagsHTML(s) {
+      const tags = [];
+      if (s.indoor) tags.push('🏢 室內');
+      if (s.evSpaces > 0) tags.push(`⚡ 充電×${s.evSpaces}`);
+      if (s.disabledSpaces > 0) tags.push(`♿ 身障×${s.disabledSpaces}`);
+      if (s.womenSpaces > 0) tags.push(`🤰 婦幼×${s.womenSpaces}`);
+      if (s.maxHeight) tags.push(`📏 限高${s.maxHeight}m`);
+      return tags.map(t => `<span class="text-[11px] px-1.5 py-0.5 rounded subcard muted">${t}</span>`).join('');
+    }
+
+    function renderHeroCard(prefix, spot) {
+      if (!spot) {
+        document.getElementById(prefix + 'Name').textContent = '目前半徑內無此類車位';
+        document.getElementById(prefix + 'Meta').textContent = '請調大上方搜尋半徑或切換位置';
+        document.getElementById(prefix + 'Dist').textContent = '—';
+        document.getElementById(prefix + 'Eta').textContent = '—';
+        document.getElementById(prefix + 'AvailBadge').textContent = '無資料';
+        document.getElementById(prefix + 'Tags').innerHTML = '';
+        return;
+      }
+      const dist = spot.driveDistance ?? spot.straightDistance;
+      const eta = spot.driveDuration ?? estimateDriveSec(spot.straightDistance);
+      document.getElementById(prefix + 'Name').textContent = spot.name;
+      document.getElementById(prefix + 'Meta').textContent = `${spot.feeText} · ${spot.source}`;
+      document.getElementById(prefix + 'Dist').textContent = (spot.driveDistance ? '🚗 ' : '') + formatDist(dist);
+      document.getElementById(prefix + 'Eta').textContent = formatEta(eta);
+      document.getElementById(prefix + 'AvailBadge').innerHTML = availBadgeHTML(spot);
+      document.getElementById(prefix + 'Tags').innerHTML = featureTagsHTML(spot);
+    }
+
+    function renderDetailCard() {
+      const s = state.spots.find(x => x.id === state.selectedId);
+      if (!s) return;
+      const dist = s.driveDistance ?? s.straightDistance;
+      const eta = s.driveDuration ?? estimateDriveSec(s.straightDistance);
+
+      const badge = document.getElementById('detTypeBadge');
+      badge.textContent = s.type === 'street' ? '🚗 路邊停車位' : '🅿️ 停車場';
+      badge.className = s.type === 'street'
+        ? 'text-xs font-bold px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-400'
+        : 'text-xs font-bold px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-400';
+
+      document.getElementById('detFreshness').textContent = s.isRealtime ? '🟢 即時車位' : '⚪ 靜態圖資';
+      document.getElementById('detSource').textContent = s.source;
+      document.getElementById('detName').textContent = s.name;
+      document.getElementById('detAddress').textContent = s.address || `${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}`;
+
+      document.getElementById('detDist').textContent = s.driveDistance
+        ? `${formatDist(s.driveDistance)} / 直線 ${formatDist(s.straightDistance)}`
+        : `直線 ${formatDist(s.straightDistance)}`;
+      document.getElementById('detEta').textContent = formatEta(eta);
+      document.getElementById('detFee').textContent = s.feeText;
+      document.getElementById('detStructure').textContent =
+        `${s.type === 'street' ? '路邊' : (s.indoor ? '室內' : '露天')} · ${s.maxHeight ? '限高 ' + s.maxHeight + 'm' : '無特別限高'}`;
+      document.getElementById('detHoursPay').textContent = `${s.hours} ｜ ${s.payment}`;
+      document.getElementById('detNote').textContent = `${s.operator}${s.note ? ' · ' + s.note : ''}`;
+
+      // Availability progress bar
+      const availText = document.getElementById('detAvailText');
+      const availBar = document.getElementById('detAvailBar');
+      if (s.available != null) {
+        const pct = s.total ? Math.min(100, Math.round((s.available / s.total) * 100)) : (s.available > 0 ? 60 : 0);
+        availText.textContent = s.total ? `剩餘 ${s.available} / 總共 ${s.total} 格 (${pct}%)` : `剩餘 ${s.available} 格`;
+        availBar.style.width = pct + '%';
+        availBar.className = 'h-full rounded-full transition-all ' + (s.available === 0 ? 'bg-red-500' : s.available <= 5 ? 'bg-amber-500' : 'bg-emerald-500');
+      } else {
+        availText.textContent = s.total ? `總車位 ${s.total} 格（未回傳即時剩餘數）` : '尚無即時剩餘車位回報（可設定 TDX 金鑰啟用）';
+        availBar.style.width = '100%';
+        availBar.className = 'h-full rounded-full bg-slate-500/40';
+      }
+
+      const subs = [];
+      if (s.evSpaces > 0) subs.push(`⚡ 電動車充電：${s.evSpaces} 格`);
+      if (s.disabledSpaces > 0) subs.push(`♿ 身障專用：${s.disabledSpaces} 格`);
+      if (s.womenSpaces > 0) subs.push(`🤰 孕婦親子：${s.womenSpaces} 格`);
+      if (s.updatedAt) subs.push(`🕒 資料時間：${new Date(s.updatedAt).toLocaleTimeString('zh-TW')}`);
+      document.getElementById('detSubSpaces').innerHTML = subs.map(x => `<span>${x}</span>`).join('') || '<span>一般汽車車格</span>';
+
+      // Steps
+      const stepsBox = document.getElementById('detStepsBox');
+      if (state.activeRoute && state.activeRoute.spotId === s.id && state.activeRoute.steps.length > 0) {
+        stepsBox.classList.remove('hidden');
+        document.getElementById('detSteps').innerHTML = state.activeRoute.steps.map((st, i) => `<div>${i + 1}. ${st}</div>`).join('');
+      } else {
+        stepsBox.classList.add('hidden');
+      }
+
+      document.getElementById('detNavBtn').onclick = () => openNavigation(s);
+      document.getElementById('detCopyBtn').onclick = () => {
+        navigator.clipboard?.writeText(`${s.lat.toFixed(6)},${s.lng.toFixed(6)}`);
+        showToast(`已複製座標：${s.lat.toFixed(6)}, ${s.lng.toFixed(6)}`);
+      };
+    }
+
+    function renderAll() {
+      const visible = getFilteredSortedSpots();
+      document.getElementById('cntAll').textContent = state.spots.length;
+      document.getElementById('cntStreet').textContent = state.spots.filter(s => s.type === 'street').length;
+      document.getElementById('cntLot').textContent = state.spots.filter(s => s.type === 'lot').length;
+
+      document.getElementById('sourcePills').innerHTML = state.sourcesStatus.map(r =>
+        `<span class="px-2 py-0.5 rounded-full subcard">${r.label}</span>`
+      ).join('');
+
+      if (state.lastUpdatedAt) {
+        document.getElementById('lastUpdatedText').textContent =
+          '更新於 ' + state.lastUpdatedAt.toLocaleTimeString('zh-TW', { hour12: false });
+      }
+
+      // Hero Cards
+      const bestStreet = pickBestForDirectNav('street');
+      const bestLot = pickBestForDirectNav('lot');
+      renderHeroCard('nearestStreet', bestStreet);
+      renderHeroCard('nearestLot', bestLot);
+
+      document.getElementById('navStreetBtn').onclick = () => openNavigation(bestStreet);
+      document.getElementById('focusStreetBtn').onclick = () => bestStreet && selectSpot(bestStreet.id, true);
+      document.getElementById('navLotBtn').onclick = () => openNavigation(bestLot);
+      document.getElementById('focusLotBtn').onclick = () => bestLot && selectSpot(bestLot.id, true);
+
+      // List
+      const sortText = { smart: '綜合推薦（距離+空位）', distance: '距離由近到遠', available: '剩餘空位由多到少', price: '每小時費率由低到高' }[state.sortBy];
+      document.getElementById('listSubtitle').textContent = `顯示 ${visible.length} 筆 · ${sortText}`;
+
+      const listEl = document.getElementById('spotList');
+      if (visible.length === 0) {
+        listEl.innerHTML = `<div class="text-center py-10 text-xs muted">目前篩選條件下沒有符合的停車位，請放寬篩選條件或加大搜尋半徑。</div>`;
+      } else {
+        listEl.innerHTML = visible.map(s => {
+          const isSel = s.id === state.selectedId;
+          const dist = s.driveDistance ?? s.straightDistance;
+          const eta = s.driveDuration ?? estimateDriveSec(s.straightDistance);
+          return `
+            <div data-id="${s.id}"
+              class="spot-row p-3 rounded-xl border transition cursor-pointer space-y-1.5 ${
+                isSel ? 'border-blue-500 bg-blue-500/10' : 'border-[var(--border)] subcard hover:border-blue-500/50'
+              }">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[11px] font-bold ${s.type === 'street' ? 'text-cyan-400' : 'text-violet-400'}">
+                      ${s.type === 'street' ? '🚗 路邊' : '🅿️ 場站'}
+                    </span>
+                    <span class="text-sm font-bold truncate">${s.name}</span>
+                  </div>
+                  <p class="text-[11px] muted mt-0.5 truncate">
+                    ${s.driveDistance ? '行車 ' : '直線 '}${formatDist(dist)} · ${formatEta(eta)} · ${s.feeText}
+                  </p>
+                </div>
+                <div class="flex flex-col items-end gap-1 shrink-0">
+                  ${availBadgeHTML(s)}
+                  <button data-nav-id="${s.id}"
+                    class="row-nav-btn text-[11px] font-bold px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">
+                    導航 ↗
+                  </button>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <div class="flex flex-wrap gap-1">${featureTagsHTML(s)}</div>
+                <span class="text-[10px] muted">${s.source}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('.spot-row').forEach(row => {
+          row.addEventListener('click', () => selectSpot(row.dataset.id, false));
+        });
+        listEl.querySelectorAll('.row-nav-btn').forEach(btn => {
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const sp = state.spots.find(x => x.id === btn.dataset.navId);
+            openNavigation(sp);
+          });
+        });
+      }
+
+      renderDetailCard();
+      renderMapMarkers(visible);
+    }
+
+    function selectSpot(id, scrollIntoList) {
+      state.selectedId = id;
+      renderAll();
+      const sp = state.spots.find(x => x.id === id);
+      if (sp) fetchDetailedRouteOSRM(sp);
+      if (scrollIntoList) {
+        const el = document.querySelector(`.spot-row[data-id="${id}"]`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    // =========================================================================
+    // 10. GPS, LIVE TRACKING, DESTINATION SEARCH & AUTO-REFRESH
+    // =========================================================================
+    function locateOnce() {
+      if (!navigator.geolocation) { showToast('此瀏覽器不支援 GPS 定位'); return; }
+      showToast('正在取得高精度 GPS 定位...');
+      navigator.geolocation.getCurrentPosition(pos => {
+        state.userLat = pos.coords.latitude;
+        state.userLng = pos.coords.longitude;
+        const city = detectTaiwanCity(state.userLat, state.userLng);
+        state.locationLabel = city ? `GPS 即時位置（${city.name}）` : 'GPS 即時位置';
+        loadParkingData();
+      }, err => {
+        showToast('無法取得 GPS 定位（請確認瀏覽器定位權限或使用 HTTPS 開啟）');
+      }, { enableHighAccuracy: true, timeout: 10000 });
+    }
+
+    function toggleWatchGps() {
+      if (!navigator.geolocation) { showToast('此瀏覽器不支援 GPS 定位'); return; }
+      const btn = document.getElementById('watchGpsBtn');
+      const label = document.getElementById('watchGpsLabel');
+      if (state.watchId !== null) {
+        navigator.geolocation.clearWatch(state.watchId);
+        state.watchId = null;
+        label.textContent = '即時追蹤：關';
+        btn.classList.remove('chip-active');
+        showToast('已關閉即時移動追蹤');
+        return;
+      }
+      label.textContent = '即時追蹤：開';
+      btn.classList.add('chip-active');
+      showToast('已開啟行車即時 GPS 追蹤（每移動 80m 自動更新周邊車位）');
+      let lastFetchLat = state.userLat, lastFetchLng = state.userLng;
+      state.watchId = navigator.geolocation.watchPosition(pos => {
+        state.userLat = pos.coords.latitude;
+        state.userLng = pos.coords.longitude;
+        if (state.useLeaflet && state.userMarker) state.userMarker.setLatLng([state.userLat, state.userLng]);
+        if (haversineMeters(lastFetchLat, lastFetchLng, state.userLat, state.userLng) >= 80) {
+          lastFetchLat = state.userLat; lastFetchLng = state.userLng;
+          state.locationLabel = 'GPS 行車即時追蹤中';
+          loadParkingData();
+        }
+      }, () => {
+        showToast('即時 GPS 訊號中斷');
+      }, { enableHighAccuracy: true, maximumAge: 5000 });
+    }
+
+    async function searchDestination(query) {
+      if (!query.trim()) return;
+      showToast(`正在搜尋「${query}」...`);
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=tw&q=${encodeURIComponent(query)}`;
+        const resp = await fetch(url, { headers: { 'Accept-Language': 'zh-TW,zh;q=0.9' } });
+        const data = await resp.json();
+        if (!data || data.length === 0) {
+          showToast('找不到該地址或地標，請嘗試更完整關鍵字');
+          return;
+        }
+        state.userLat = parseFloat(data[0].lat);
+        state.userLng = parseFloat(data[0].lon);
+        state.locationLabel = data[0].display_name.split(',')[0] || query;
+        showToast(`已定位至：${state.locationLabel}`);
+        loadParkingData();
+      } catch {
+        showToast('地址搜尋服務暫時無法連線，請改用右側商圈選單或 GPS');
+      }
+    }
+
+    // Auto-refresh ticker
+    setInterval(() => {
+      if (state.autoRefreshSec <= 0) {
+        document.getElementById('refreshCountdown').textContent = '刷新';
+        return;
+      }
+      state.countdown--;
+      if (state.countdown <= 0) {
+        state.countdown = state.autoRefreshSec;
+        loadParkingData();
+      } else {
+        document.getElementById('refreshCountdown').textContent = `刷新 (${state.countdown}s)`;
+      }
+    }, 1000);
+
+    // =========================================================================
+    // 11. EVENT LISTENERS & INITIALIZATION
+    // =========================================================================
+    document.getElementById('gpsOnceBtn').addEventListener('click', locateOnce);
+    document.getElementById('watchGpsBtn').addEventListener('click', toggleWatchGps);
+    document.getElementById('refreshBtn').addEventListener('click', () => loadParkingData());
+
+    document.getElementById('searchForm').addEventListener('submit', e => {
+      e.preventDefault();
+      searchDestination(document.getElementById('searchInput').value);
+    });
+
+    document.getElementById('presetSelect').addEventListener('change', e => {
+      const key = e.target.value;
+      if (!key || !PRESETS[key]) return;
+      const p = PRESETS[key];
+      state.userLat = p.lat;
+      state.userLng = p.lng;
+      state.locationLabel = p.label;
+      loadParkingData(key);
+    });
+
+    document.getElementById('radiusSelect').addEventListener('change', e => {
+      state.radius = parseInt(e.target.value, 10);
+      loadParkingData();
+    });
+
+    document.getElementById('sortSelect').addEventListener('change', e => {
+      state.sortBy = e.target.value;
+      renderAll();
+    });
+
+    document.querySelectorAll('.type-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.typeFilter = btn.dataset.type;
+        document.querySelectorAll('.type-btn').forEach(b => b.classList.toggle('chip-active', b.dataset.type === state.typeFilter));
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('.attr-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.attr;
+        state.attrs[key] = !state.attrs[key];
+        btn.classList.toggle('chip-active', state.attrs[key]);
+        renderAll();
+      });
+    });
+
+    document.getElementById('themeBtn').addEventListener('click', () => {
+      document.documentElement.classList.toggle('light');
+      applyMapTiles();
+      if (!state.useLeaflet) drawFallbackCanvas(getFilteredSortedSpots());
+    });
+
+    // Settings Modal
+    const modal = document.getElementById('settingsModal');
+    document.getElementById('settingsBtn').addEventListener('click', () => {
+      document.getElementById('tdxClientId').value = state.tdxClientId;
+      document.getElementById('tdxClientSecret').value = state.tdxClientSecret;
+      document.getElementById('autoRefreshSelect').value = String(state.autoRefreshSec);
+      document.getElementById('preferAvailableNav').checked = state.preferAvailableNav;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    });
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    });
+    document.getElementById('clearTdxBtn').addEventListener('click', () => {
+      document.getElementById('tdxClientId').value = '';
+      document.getElementById('tdxClientSecret').value = '';
+    });
+    document.getElementById('saveSettingsBtn').addEventListener('click', () => {
+      state.tdxClientId = document.getElementById('tdxClientId').value.trim();
+      state.tdxClientSecret = document.getElementById('tdxClientSecret').value.trim();
+      state.tdxToken = null;
+      state.autoRefreshSec = parseInt(document.getElementById('autoRefreshSelect').value, 10);
+      state.preferAvailableNav = document.getElementById('preferAvailableNav').checked;
+      state.countdown = state.autoRefreshSec;
+      localStorage.setItem('parking_pro_cfg', JSON.stringify({
+        tdxClientId: state.tdxClientId,
+        tdxClientSecret: state.tdxClientSecret,
+        autoRefreshSec: state.autoRefreshSec,
+        preferAvailableNav: state.preferAvailableNav
+      }));
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      showToast('設定已儲存，正在重新同步即時資料...');
+      loadParkingData();
+    });
+
+    // Boot
+    initMap();
+    loadParkingData('taipei_station');
+  </script>
+</body>
+</html>

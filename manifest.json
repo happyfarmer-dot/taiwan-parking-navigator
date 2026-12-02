@@ -1,0 +1,10 @@
+{
+  "name": "附近停車即時導航 Pro",
+  "short_name": "停車導航",
+  "description": "一鍵導航到附近最近的路邊停車位或停車場，整合 TDX/縣市開放資料/OSM 即時車位與 OSRM 真實行車路線。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0f172a",
+  "lang": "zh-Hant"
+}
